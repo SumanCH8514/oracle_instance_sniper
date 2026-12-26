@@ -1,19 +1,13 @@
 name: OCI A1 Sniper
 
-# Safe for public repos:
-#  - every account-specific value is a SECRET (secrets are masked in logs, vars are not)
-#  - no pull_request trigger, so forks can never get the secrets
-#  - the script redacts OCIDs / IPs / emails from everything it prints
-
 on:
   schedule:
-    # Every 15 min, offset from the top of the hour (GitHub delays or drops more runs at :00).
     - cron: "7,22,37,52 * * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
-  actions: write # lets the job disable this workflow after success
+  actions: write
 
 concurrency:
   group: oci-sniper
@@ -38,7 +32,7 @@ jobs:
       - name: Try to launch instance
         id: snipe
         env:
-          # --- secrets (account specific, never visible in logs) ---
+          TZ: Asia/Kolkata
           OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
           OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
           OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
@@ -52,7 +46,6 @@ jobs:
           SMTP_USER: ${{ secrets.SMTP_USER }}
           SMTP_PASS: ${{ secrets.SMTP_PASS }}
           EMAIL_TO: ${{ secrets.EMAIL_TO }}
-          # --- optional tuning (not secret, visible in logs) ---
           OCI_REGION: ${{ vars.OCI_REGION }}
           SHAPE: ${{ vars.SHAPE }}
           SHAPE_CONFIGS: ${{ vars.SHAPE_CONFIGS }}
