@@ -23,10 +23,6 @@ import oci
 
 IN_GITHUB = os.environ.get("GITHUB_ACTIONS") == "true"
 
-# --------------------------------------------------------------------------- #
-# Redaction - nothing identifying may reach the (public) log
-# --------------------------------------------------------------------------- #
-
 _REDACT_PATTERNS = [
     (re.compile(r"ocid1\.[A-Za-z0-9._-]+"), "ocid1.***"),
     (re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b"), "x.x.x.x"),
@@ -34,9 +30,8 @@ _REDACT_PATTERNS = [
     (re.compile(r"\b[A-Za-z0-9]{4}:[A-Z]{2}-[A-Z]+-\d-(AD-\d)\b"), r"****:\1"),
     (re.compile(r"(?:[0-9a-f]{2}:){15}[0-9a-f]{2}", re.I), "**:**"),
     (re.compile(r"-----BEGIN[\s\S]*?-----END[^-]*-----"), "[private key]"),
-    (re.compile(r"https?://\S+"), "[url]"),  # SDK errors embed OCIDs in URLs
+    (re.compile(r"https?://\S+"), "[url]"),
 ]
-
 
 def redact(text):
     text = str(text)
@@ -44,31 +39,21 @@ def redact(text):
         text = pattern.sub(repl, text)
     return text
 
-
 def mask(value):
     """Ask GitHub to mask a value we discovered at runtime (belt and braces)."""
     if IN_GITHUB and value:
         print(f"::add-mask::{value}", flush=True)
 
-
 def log(msg):
-    print(f"[{time.strftime('%H:%M:%S')}] {redact(msg)}", flush=True)
-
+    print(f"[{time.strftime('%I:%M:%S %p').lstrip('0')}] {redact(msg)}", flush=True)
 
 def fail(msg):
     log(f"ERROR: {msg}")
     sys.exit(1)
 
-
 def describe_error(err):
     """Short, safe description of an OCI ServiceError (its str() leaks OCIDs)."""
     return redact(f"HTTP {err.status} {err.code}: {err.message}")
-
-
-# --------------------------------------------------------------------------- #
-# Config
-# --------------------------------------------------------------------------- #
-
 
 def env(name, default=None, required=False):
     value = os.environ.get(name, "").strip()
@@ -77,7 +62,6 @@ def env(name, default=None, required=False):
             fail(f"Missing required setting: {name}")
         return default
     return value
-
 
 def parse_shapes(raw):
     """'2:12,1:6' -> [(2.0, 12.0), (1.0, 6.0)]"""
@@ -92,7 +76,6 @@ def parse_shapes(raw):
     if not shapes:
         fail("SHAPE_CONFIGS is empty")
     return shapes
-
 
 TENANCY = env("OCI_TENANCY_OCID", required=True)
 OCI_CONFIG = {
@@ -111,14 +94,12 @@ if "PRIVATE KEY" in SSH_PUBLIC_KEY or not SSH_PUBLIC_KEY.startswith(("ssh-", "ec
     fail("SSH_PUBLIC_KEY must be the contents of your .pub file (starts with 'ssh-rsa'). "
          "It looks like a private key was pasted - never use the private key here.")
 
-SUBNET_OCID = env("OCI_SUBNET_OCID")                  # auto-detected if empty
-IMAGE_OCID = env("OCI_IMAGE_OCID")                    # auto-detected if empty
-AVAILABILITY_DOMAIN = env("OCI_AVAILABILITY_DOMAIN")  # auto-detected if empty
+SUBNET_OCID = env("OCI_SUBNET_OCID")
+IMAGE_OCID = env("OCI_IMAGE_OCID")
+AVAILABILITY_DOMAIN = env("OCI_AVAILABILITY_DOMAIN")
 
 SHAPE = env("SHAPE", "VM.Standard.A1.Flex")
-# Tried in order on every attempt: biggest free size first, then smaller ones.
 SHAPE_CONFIGS = parse_shapes(env("SHAPE_CONFIGS", "2:12,1:6"))
-# Fixed shapes (e.g. VM.Standard.E2.1.Micro) take no size; try them once per attempt.
 IS_FLEX = SHAPE.endswith(".Flex")
 if not IS_FLEX:
     SHAPE_CONFIGS = [(0, 0)]
@@ -128,7 +109,7 @@ OS_NAME = env("OS_NAME", "Canonical Ubuntu")
 OS_VERSION = env("OS_VERSION", "24.04")
 
 RETRY_INTERVAL = int(env("RETRY_INTERVAL_SECONDS", "60"))
-RUN_MINUTES = float(env("RUN_MINUTES", "25"))  # how long one run keeps trying
+RUN_MINUTES = float(env("RUN_MINUTES", "25"))
 
 SMTP_HOST = env("SMTP_HOST", "smtp.gmail.com")
 SMTP_PORT = int(env("SMTP_PORT", "465"))
@@ -138,17 +119,11 @@ EMAIL_TO = env("EMAIL_TO", SMTP_USER)
 
 NO_RETRY = oci.retry.NoneRetryStrategy()
 
-# --------------------------------------------------------------------------- #
-# Helpers
-# --------------------------------------------------------------------------- #
-
-
 def set_github_output(key, value):
     path = os.environ.get("GITHUB_OUTPUT")
     if path:
         with open(path, "a", encoding="utf-8") as fh:
             fh.write(f"{key}={value}\n")
-
 
 def send_email(subject, body):
     if not (SMTP_USER and SMTP_PASS and EMAIL_TO):
@@ -170,13 +145,11 @@ def send_email(subject, body):
                 s.login(SMTP_USER, SMTP_PASS)
                 s.send_message(msg)
         log("Email sent.")
-    except Exception as exc:  # never let email failure hide a created instance
+    except Exception as exc:
         log(f"Email failed: {type(exc).__name__}: {exc}")
-
 
 def is_capacity_error(err):
     return "capacity" in f"{err.code} {err.message}".lower()
-
 
 def find_existing_instance(compute):
     instances = oci.pagination.list_call_get_all_results(
@@ -187,7 +160,6 @@ def find_existing_instance(compute):
             return inst
     return None
 
-
 def pick_availability_domain(identity):
     if AVAILABILITY_DOMAIN:
         return AVAILABILITY_DOMAIN
@@ -197,7 +169,6 @@ def pick_availability_domain(identity):
     mask(ads[0].name)
     return ads[0].name
 
-
 def pick_subnet(network):
     if SUBNET_OCID:
         return SUBNET_OCID
@@ -205,7 +176,6 @@ def pick_subnet(network):
         network.list_subnets, compartment_id=COMPARTMENT, lifecycle_state="AVAILABLE"
     ).data
     public = [s for s in subnets if not s.prohibit_public_ip_on_vnic]
-    # A public subnet is only reachable if its route table points at an internet gateway.
     usable = [s for s in public if has_internet_route(network, s.route_table_id)]
     if not usable:
         fail("No public subnet with an internet gateway found. In the OCI console: "
@@ -214,7 +184,6 @@ def pick_subnet(network):
     log(f"Internet-connected public subnet found ({len(usable)} available, using the first).")
     return usable[0].id
 
-
 def has_internet_route(network, route_table_id):
     try:
         rules = network.get_route_table(route_table_id).data.route_rules or []
@@ -222,7 +191,6 @@ def has_internet_route(network, route_table_id):
         return False
     return any(r.network_entity_id and r.network_entity_id.startswith("ocid1.internetgateway")
                and r.destination == "0.0.0.0/0" for r in rules)
-
 
 def pick_image(compute):
     if IMAGE_OCID:
@@ -240,9 +208,8 @@ def pick_image(compute):
     chosen = (preferred or images or [None])[0]
     if chosen is None:
         fail(f"No image found for {OS_NAME} {OS_VERSION} on {SHAPE}. Set OCI_IMAGE_OCID.")
-    log(f"Using image: {chosen.display_name}")  # public Oracle image name, not secret
+    log(f"Using image: {chosen.display_name}")
     return chosen.id
-
 
 def public_ip_of(compute, network, instance_id):
     atts = compute.list_vnic_attachments(
@@ -255,7 +222,6 @@ def public_ip_of(compute, network, instance_id):
                 return vnic.public_ip
     return None
 
-
 def wait_until_running(compute, instance_id, timeout=600):
     end = time.time() + timeout
     state = None
@@ -265,12 +231,6 @@ def wait_until_running(compute, instance_id, timeout=600):
             return state
         time.sleep(10)
     return state
-
-
-# --------------------------------------------------------------------------- #
-# Main
-# --------------------------------------------------------------------------- #
-
 
 def run():
     identity = oci.identity.IdentityClient(OCI_CONFIG)
@@ -325,7 +285,6 @@ def run():
                     wait = RETRY_INTERVAL * 3
                     break
                 if err.code == "LimitExceeded" or "limit" in (err.message or "").lower():
-                    # Quota partly used elsewhere? A smaller size may still fit.
                     log(f"#{attempt} {size}: service limit exceeded")
                     limit_hits += 1
                     if limit_hits == len(SHAPE_CONFIGS):
@@ -371,9 +330,7 @@ def run():
             return
         time.sleep(wait)
 
-
 def main():
-    # Never let a raw traceback reach the log: OCI errors embed OCIDs and URLs.
     try:
         run()
     except oci.exceptions.ServiceError as err:
@@ -386,7 +343,6 @@ def main():
         fail(f"Invalid OCI config, check these secrets: {', '.join(fields) or 'unknown'}")
     except Exception as err:
         fail(f"{type(err).__name__}: {err}")
-
 
 if __name__ == "__main__":
     main()
